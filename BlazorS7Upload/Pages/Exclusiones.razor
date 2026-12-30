@@ -1,4 +1,5 @@
-﻿@*@page "/exclusiones" *@
+﻿@using BlazorS7Upload.Helpers
+@*@page "/exclusiones" *@
 @inject HelperModel _modelHelpe
 @inject IExclusionesService _exclusionesService
 @inject AuthenticationStateProvider authStateProvider
@@ -73,6 +74,10 @@
                                                 <span>KPI</span>
                                             }
                                         </th>
+                                        @if (EsChile)
+                                        {
+                                            <th class="text-center">SKU / N° caso</th>
+                                        }
                                         <th class="text-center">
                                             @if (StatusMasivo)
                                             {
@@ -151,6 +156,45 @@
                                                 <td class="text-center">
                                                     <DropdownCustomFromList TItem="string" Items="@Listado_kpi_name.Select(x => x.name).ToList()" SelectedValue="@row.kpi_name" SelectedValueChanged="@(value => OnKpiChanged(row, value))"></DropdownCustomFromList>
                                                 </td>
+                                                @if (EsChile)
+                                                {
+                                                    <td class="text-center">
+                                                        @switch (KpiDetalleChile.Obtener(row.kpi_name))
+                                                        {
+                                                            case TipoDetalle.Sku:
+                                                                var skus = KpiDetalleChile.Separar(row.skus_disponibles);
+                                                                if (skus.Count == 0)
+                                                                {
+                                                                    <span>Sin SKU</span>
+                                                                }
+                                                                else
+                                                                {
+                                                                    <DropdownMultiSelect Items="skus"
+                                                                                         Selected="row.skus_seleccionados"
+                                                                                         SelectedChanged="@(value => row.skus_seleccionados = value)"
+                                                                                         Placeholder="SKU" />
+                                                                }
+                                                                break;
+                                                            case TipoDetalle.Caso:
+                                                                var casos = KpiDetalleChile.Separar(row.casos_disponibles);
+                                                                if (casos.Count == 0)
+                                                                {
+                                                                    <span>Sin casos</span>
+                                                                }
+                                                                else
+                                                                {
+                                                                    <DropdownMultiSelect Items="casos"
+                                                                                         Selected="row.casos_seleccionados"
+                                                                                         SelectedChanged="@(value => row.casos_seleccionados = value)"
+                                                                                         Placeholder="N° caso" />
+                                                                }
+                                                                break;
+                                                            default:
+                                                                <span>—</span>
+                                                                break;
+                                                        }
+                                                    </td>
+                                                }
                                                 <td class="text-center">
                                                     <DropdownCustomFromList TItem="string" Items="@Listado_motivos.Where(x => x.kpi_name == row.kpi_name).Select(x => x.name).ToList()" SelectedValue="@row.motivo" SelectedValueChanged="@(value => OnMotivoChanged(row, value))"></DropdownCustomFromList>
                                                 </td>
@@ -348,6 +392,10 @@
         var count_kpi    = _modelExclusionesList.Count(x => string.IsNullOrEmpty(x.kpi_name));
         var count_submotivo = 0;
         var count_submotivo_invalido = 0;
+        var count_sin_sku = 0;
+        var count_sin_caso = 0;
+        var count_sku_invalido = 0;
+        var count_caso_invalido = 0;
 
         if (EsChile)
         {
@@ -371,15 +419,48 @@
                 {
                     count_submotivo_invalido++;
                 }
+
+                var tipoDetalle = KpiDetalleChile.Obtener(row.kpi_name);
+                if (tipoDetalle == TipoDetalle.Sku)
+                {
+                    var disponibles = KpiDetalleChile.Separar(row.skus_disponibles);
+                    var seleccionados = row.skus_seleccionados ?? new List<string>();
+                    if (disponibles.Count > 0 && seleccionados.Count == 0)
+                    {
+                        count_sin_sku++;
+                    }
+                    if (seleccionados.Any(sku => !disponibles.Contains(sku)))
+                    {
+                        count_sku_invalido++;
+                    }
+                }
+                else if (tipoDetalle == TipoDetalle.Caso)
+                {
+                    var disponibles = KpiDetalleChile.Separar(row.casos_disponibles);
+                    var seleccionados = row.casos_seleccionados ?? new List<string>();
+                    if (disponibles.Count > 0 && seleccionados.Count == 0)
+                    {
+                        count_sin_caso++;
+                    }
+                    if (seleccionados.Any(caso => !disponibles.Contains(caso)))
+                    {
+                        count_caso_invalido++;
+                    }
+                }
             }
         }
 
-        if (count_motivo == 0 && count_kpi == 0 && count_submotivo == 0 && count_submotivo_invalido == 0)
+        if (count_motivo == 0 && count_kpi == 0 && count_submotivo == 0 && count_submotivo_invalido == 0
+            && count_sin_sku == 0 && count_sin_caso == 0 && count_sku_invalido == 0 && count_caso_invalido == 0)
         {
             _modelExclusionesList.ForEach((x) => x.responsable = usuario);
             _modelExclusionesList.ForEach((x) => x.tipo_exclusion = tipoSeleccionado);
-            var response = await _exclusionesService.SaveChangesAsync(_modelExclusionesList.Where(x => !x.Excluido.Contains(x.kpi_name)).ToList(), paisSeleccionado);
-            mensajeResponse = response;
+            var filasAGuardar = _modelExclusionesList.Where(x => !x.Excluido.Contains(x.kpi_name)).ToList();
+            var aGuardar = EsChile ? ExpansorExclusionesChile.Expandir(filasAGuardar) : filasAGuardar;
+            var response = await _exclusionesService.SaveChangesAsync(aGuardar, paisSeleccionado);
+            mensajeResponse = EsChile
+                ? $"{filasAGuardar.Count} órdenes guardadas ({aGuardar.Count} registros)"
+                : response;
             TitleToast = "Success";
         }
         else
@@ -392,6 +473,22 @@
             if (EsChile && count_submotivo_invalido > 0)
             {
                 mensajeResponse += $" {count_submotivo_invalido} fila(s) con Submotivo inválido.";
+            }
+            if (EsChile && count_sin_sku > 0)
+            {
+                mensajeResponse += $" {count_sin_sku} fila(s) sin SKU.";
+            }
+            if (EsChile && count_sin_caso > 0)
+            {
+                mensajeResponse += $" {count_sin_caso} fila(s) sin N° de caso.";
+            }
+            if (EsChile && count_sku_invalido > 0)
+            {
+                mensajeResponse += $" {count_sku_invalido} fila(s) con SKU inválido.";
+            }
+            if (EsChile && count_caso_invalido > 0)
+            {
+                mensajeResponse += $" {count_caso_invalido} fila(s) con N° de caso inválido.";
             }
             TitleToast = "Warning";
         }
@@ -408,7 +505,11 @@
         {
             row.motivo = motivo_masivo;
             row.kpi_name = kpi_name_masivo;
-            if (EsChile) row.submotivo = submotivo_masivo;
+            if (EsChile)
+            {
+                row.submotivo = submotivo_masivo;
+                PreseleccionarDetalleChile(row);
+            }
             if (comentario_masivo != string.Empty) row.comentario = comentario_masivo;
             //row.IsSelected = false;
         });
@@ -451,6 +552,31 @@
         {
             row.motivo = null;
             row.submotivo = null;
+            PreseleccionarDetalleChile(row);
+        }
+    }
+
+    private static void PreseleccionarDetalleChile(ExclusionesModel row)
+    {
+        row.skus_seleccionados = new();
+        row.casos_seleccionados = new();
+
+        switch (KpiDetalleChile.Obtener(row.kpi_name))
+        {
+            case TipoDetalle.Sku:
+                var skus = KpiDetalleChile.Separar(row.skus_disponibles);
+                if (skus.Count == 1)
+                {
+                    row.skus_seleccionados = skus;
+                }
+                break;
+            case TipoDetalle.Caso:
+                var casos = KpiDetalleChile.Separar(row.casos_disponibles);
+                if (casos.Count == 1)
+                {
+                    row.casos_seleccionados = casos;
+                }
+                break;
         }
     }
 

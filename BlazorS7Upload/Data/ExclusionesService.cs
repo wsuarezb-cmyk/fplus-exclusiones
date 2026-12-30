@@ -147,41 +147,71 @@ namespace BlazorS7Upload.Data
 
                 // Define tu consulta
                 string query = @"
-                                      WITH t_orders AS (
-                  SELECT 1 as fk_operator, seller_id, delivery_order_number FROM `txd-fal-corp-3p-acc-wbx.acc_fal_cl_tran_sellin.svw_bi_fcom_drmb_sharing_hub_sbx_svw_fcm_corp_seller_order_slor_prd_svw_vw_seller_order_cl`
-                WHERE last_modified_at >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 2 YEAR)
-                UNION ALL
-                SELECT 2 as fk_operator, seller_id, delivery_order_number FROM `txd-fal-corp-3p-acc-wbx.acc_fal_pe_tran_sellin.svw_bi_fcom_drmb_sharing_hub_sbx_svw_fcm_corp_seller_order_slor_prd_svw_vw_seller_order_pe`
-                WHERE last_modified_at >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 2 YEAR)
-                UNION ALL
-                SELECT 3 as fk_operator, seller_id, delivery_order_number FROM `txd-fal-corp-3p-acc-wbx.acc_fal_co_tran_sellin.svw_bi_fcom_drmb_sharing_hub_sbx_svw_fcm_corp_seller_order_slor_prd_svw_vw_seller_order_co`
-                WHERE last_modified_at >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 2 YEAR)
-                )
-
-                SELECT DISTINCT CAST(CURRENT_DATE('America/Bogota') AS STRING) as date,
-                COALESCE(c.short_code, '') as sellerId,
-                a.delivery_order_number as deliveryOrderNumber,
-                '' AS itemId,
-                '' AS sku_falabella,
-                '' AS responsable,
-                '' AS motivo,
-                '' AS kpi_name,
-                IF(a.fk_operator = 1, 'Chile',
-                IF(a.fk_operator = 2, 'Peru',
-                IF(a.fk_operator = 3, 'Colombia',
-                ''))) AS pais,
-                STRING_AGG(DISTINCT IF(d.deliveryOrderNumber IS NULL, '', CONCAT('Excluido', '=', d.kpi_name))) AS Excluido
-                FROM t_orders AS a
-                LEFT JOIN `tc-sc-bi-bigdata-cons-fcom-prd.svw_trf_corp_drmb_sllm.svw_gsc_production_seller` AS c ON c.short_code = a.seller_id
-                LEFT JOIN `bi-fcom-drmb-sell-in-sbx.sandbox_avicunac.t_log_sx_gsc_exclusiones_co` AS d ON d.deliveryOrderNumber = a.delivery_order_number AND a.fk_operator = 3
-                WHERE a.delivery_order_number IN UNNEST(@parametro)
-                AND c.short_code IS NOT NULL
-                AND IF(a.fk_operator = 1, 'CL',
-                IF(a.fk_operator = 2, 'PE',
-                IF(a.fk_operator = 3, 'CO',
-                ''))) = @pais
-                GROUP BY ALL
-                ";
+WITH t_orders AS (
+  SELECT 1 AS fk_operator, seller_id, delivery_order_number
+  FROM `txd-fal-corp-3p-acc-wbx.acc_fal_cl_tran_sellin.svw_bi_fcom_drmb_sharing_hub_sbx_svw_fcm_corp_seller_order_slor_prd_svw_vw_seller_order_cl`
+  WHERE last_modified_at >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 2 YEAR)
+    AND delivery_order_number IN UNNEST(@parametro)
+  UNION ALL
+  SELECT 2, seller_id, delivery_order_number
+  FROM `txd-fal-corp-3p-acc-wbx.acc_fal_pe_tran_sellin.svw_bi_fcom_drmb_sharing_hub_sbx_svw_fcm_corp_seller_order_slor_prd_svw_vw_seller_order_pe`
+  WHERE last_modified_at >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 2 YEAR)
+    AND delivery_order_number IN UNNEST(@parametro)
+  UNION ALL
+  SELECT 3, seller_id, delivery_order_number
+  FROM `txd-fal-corp-3p-acc-wbx.acc_fal_co_tran_sellin.svw_bi_fcom_drmb_sharing_hub_sbx_svw_fcm_corp_seller_order_slor_prd_svw_vw_seller_order_co`
+  WHERE last_modified_at >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 2 YEAR)
+    AND delivery_order_number IN UNNEST(@parametro)
+),
+sku_orden AS (
+  SELECT order_number,
+         STRING_AGG(DISTINCT sku, '|' ORDER BY sku) AS skus_disponibles
+  FROM `tc-sc-bi-bigdata-cons-fcom-prd.svw_acc_fcm_cl_seller_experience_prd.svw_btd_opscore_orders_v4`
+  WHERE @pais = 'CL'
+    AND country = 'facl'
+    AND ORDER_DATE >= '2025-01-01'
+    AND order_number IN UNNEST(@parametro)
+    AND sku IS NOT NULL
+  GROUP BY order_number
+),
+caso_orden AS (
+  SELECT FC_ExternalIDOrderSeller__c AS order_number,
+         STRING_AGG(DISTINCT CaseNumber, '|' ORDER BY CaseNumber) AS casos_disponibles
+  FROM `tc-sc-bi-bigdata-cons-fcom-prd.svw_tc_sc_bi_bigdata_cust_dp_prod_acc_salesforce_v2_cust_dp_prod.svw_vw_salesforce_case`
+  WHERE @pais = 'CL'
+    AND creation_date >= '2025-07-01'
+    AND FC_Level_1__c IN ('Reclamo', 'Pedido Solicitud')
+    AND FC_ExternalIDOrderSeller__c IN UNNEST(@parametro)
+    AND STARTS_WITH(FC_SellerId__c, 'SC')
+  GROUP BY order_number
+)
+SELECT
+  CAST(CURRENT_DATE('America/Bogota') AS STRING) AS date,
+  COALESCE(c.short_code, '') AS sellerId,
+  a.delivery_order_number AS deliveryOrderNumber,
+  '' AS itemId,
+  '' AS sku_falabella,
+  '' AS responsable,
+  '' AS motivo,
+  '' AS kpi_name,
+  IF(a.fk_operator = 1, 'Chile', IF(a.fk_operator = 2, 'Peru', IF(a.fk_operator = 3, 'Colombia', ''))) AS pais,
+  STRING_AGG(DISTINCT IF(d.deliveryOrderNumber IS NULL, '', CONCAT('Excluido', '=', d.kpi_name))) AS Excluido,
+  COALESCE(so.skus_disponibles, '') AS skus_disponibles,
+  COALESCE(co.casos_disponibles, '') AS casos_disponibles
+FROM t_orders AS a
+LEFT JOIN `tc-sc-bi-bigdata-cons-fcom-prd.svw_trf_corp_drmb_sllm.svw_gsc_production_seller` AS c
+  ON c.short_code = a.seller_id
+LEFT JOIN `bi-fcom-drmb-sell-in-sbx.sandbox_avicunac.t_log_sx_gsc_exclusiones_co` AS d
+  ON d.deliveryOrderNumber = a.delivery_order_number
+ AND a.fk_operator = 3
+LEFT JOIN sku_orden AS so
+  ON so.order_number = a.delivery_order_number
+LEFT JOIN caso_orden AS co
+  ON co.order_number = a.delivery_order_number
+WHERE c.short_code IS NOT NULL
+  AND IF(a.fk_operator = 1, 'CL', IF(a.fk_operator = 2, 'PE', IF(a.fk_operator = 3, 'CO', ''))) = @pais
+GROUP BY ALL
+";
 
                 // Ejecuta la consulta
                 BigQueryJob job = await client.CreateQueryJobAsync(query, queryParameters);
@@ -203,6 +233,8 @@ namespace BlazorS7Upload.Data
                         kpi_name = fila["kpi_name"]?.ToString() ?? string.Empty,
                         pais = fila["pais"]?.ToString() ?? string.Empty,
                         Excluido = fila["Excluido"]?.ToString() ?? string.Empty,
+                        skus_disponibles = fila["skus_disponibles"]?.ToString() ?? string.Empty,
+                        casos_disponibles = fila["casos_disponibles"]?.ToString() ?? string.Empty,
                     };
 
                     exclusiones.Add(exclusion);
@@ -253,11 +285,21 @@ namespace BlazorS7Upload.Data
             }
             if (pais == "CL")
             {
-                sql = "INSERT INTO exclusiones.sx_gsc_exclusiones_cl (date, \"sellerId\", \"deliveryOrderNumber\", \"itemId\", sku_falabella, responsable, motivo, submotivo, kpi_name, pais, comentario, tipo_exclusion) VALUES (@date, @sellerId, @deliveryOrderNumber, @itemId, @sku_falabella, @responsable, @motivo, @submotivo, @kpi_name, @pais, @comentario, @tipo_exclusion)";
+                sql = "INSERT INTO exclusiones.sx_gsc_exclusiones_cl (date, \"sellerId\", \"deliveryOrderNumber\", \"itemId\", sku_falabella, numero_caso, responsable, motivo, submotivo, kpi_name, pais, comentario, tipo_exclusion) VALUES (@date, @sellerId, @deliveryOrderNumber, @itemId, @sku_falabella, @numero_caso, @responsable, @motivo, @submotivo, @kpi_name, @pais, @comentario, @tipo_exclusion)";
             }
 
-
-            var rowsAffected = await conn.ExecuteAsync(sql, _exclusionesModel);
+            int rowsAffected;
+            if (pais == "CL")
+            {
+                await conn.OpenAsync();
+                await using var transaction = await conn.BeginTransactionAsync();
+                rowsAffected = await conn.ExecuteAsync(sql, _exclusionesModel, transaction);
+                await transaction.CommitAsync();
+            }
+            else
+            {
+                rowsAffected = await conn.ExecuteAsync(sql, _exclusionesModel);
+            }
 
             return $"Exclusiones efectuadas satisfactoriamente: {rowsAffected}";
         }
